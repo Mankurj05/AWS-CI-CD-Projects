@@ -35,3 +35,11 @@ AWS_REGION = us-east-1
 AWS_ECR_LOGIN_URI = demo>>  566373416292.dkr.ecr.ap-south-1.amazonaws.com
 
 ECR_REPOSITORY_NAME = simple-app
+
+## Ansible deployment
+
+The deployment job now uses Ansible on the self-hosted runner to pull the latest image, replace the running container, and verify the app is responding on port 8080.
+
+If you want to run the playbook manually on the EC2 runner, use:
+
+ansible-playbook -i ansible/inventory.yml ansible/deploy.yml

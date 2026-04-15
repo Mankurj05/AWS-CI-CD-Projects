@@ -1,0 +1,73 @@
+---
+- name: Deploy application container on the self-hosted runner
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    container_name: mltest
+    app_port: 8080
+    ecr_registry: "{{ lookup('env', 'AWS_ECR_LOGIN_URI') }}"
+    ecr_repository: "{{ lookup('env', 'ECR_REPOSITORY_NAME') }}"
+    aws_region: "{{ lookup('env', 'AWS_REGION') }}"
+    aws_access_key_id: "{{ lookup('env', 'AWS_ACCESS_KEY_ID') }}"
+    aws_secret_access_key: "{{ lookup('env', 'AWS_SECRET_ACCESS_KEY') }}"
+    image_name: "{{ lookup('env', 'AWS_ECR_LOGIN_URI') }}/{{ lookup('env', 'ECR_REPOSITORY_NAME') }}:latest"
+
+  tasks:
+    - name: Validate deployment variables are present
+      ansible.builtin.assert:
+        that:
+          - ecr_registry | length > 0
+          - ecr_repository | length > 0
+          - aws_region | length > 0
+          - aws_access_key_id | length > 0
+          - aws_secret_access_key | length > 0
+        fail_msg: Required AWS or ECR environment variables are missing.
+
+    - name: Log in to Amazon ECR
+      ansible.builtin.shell: |
+        aws ecr get-login-password --region "{{ aws_region }}" \
+          | docker login --username AWS --password-stdin "{{ ecr_registry }}"
+      args:
+        executable: /bin/bash
+      no_log: true
+
+    - name: Pull the latest application image
+      ansible.builtin.command:
+        cmd: docker pull "{{ image_name }}"
+
+    - name: Stop the existing container if it is running
+      ansible.builtin.shell: |
+        docker rm -f "{{ container_name }}"
+      args:
+        executable: /bin/bash
+      register: remove_container_result
+      failed_when: false
+      changed_when: remove_container_result.rc == 0
+
+    - name: Start the application container
+      ansible.builtin.command:
+        cmd: >-
+          docker run -d
+          -p {{ app_port }}:8080
+          --ipc=host
+          --name {{ container_name }}
+          -e AWS_ACCESS_KEY_ID={{ aws_access_key_id }}
+          -e AWS_SECRET_ACCESS_KEY={{ aws_secret_access_key }}
+          -e AWS_REGION={{ aws_region }}
+          {{ image_name }}
+      no_log: true
+
+    - name: Wait for the application to respond
+      ansible.builtin.uri:
+        url: "http://localhost:{{ app_port }}"
+        status_code: 200
+      register: app_health
+      retries: 10
+      delay: 3
+      until: app_health.status == 200
+
+    - name: Clean up unused Docker resources
+      ansible.builtin.command:
+        cmd: docker system prune -f
